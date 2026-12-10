@@ -27,8 +27,7 @@ function fixture({
       mutate: async (ns, ops, revision) => {
         assert.equal(revision, state.revision)
         updates.push({ ns, ops, revision })
-        for (const { path, value } of ops)
-          state.section.providers[path[1]].models[Number(path[3])].contextWindow = value
+        for (const { path, value } of ops) state.section.providers[path[1]].models[Number(path[3])][path[4]] = value
         state.revision += 1
         listeners.get('settings/document-updated')?.(ns)
       },
@@ -122,6 +121,33 @@ test('preserves gateway credentials, model aliases, output limits and unknown fi
   assert.equal(JSON.stringify(f.updates).includes('fixture-secret'), false)
 })
 
+test('syncs input modalities when declared and skips them when omitted', async () => {
+  const f = fixture({
+    entries: {
+      vision: { provider: 'dmx', model: 'gpt-5.4', contextWindow: 1050000, input: ['text', 'image'], enabled: true },
+      legacy: { provider: 'dmx', model: 'old', contextWindow: 64000, enabled: true },
+    },
+    section: {
+      providers: {
+        dmx: {
+          models: [
+            { id: 'gpt-5.4', input: [] },
+            { id: 'old', input: ['text', 'image'] },
+          ],
+        },
+      },
+    },
+  })
+  apply(f.ctx, f.config)
+  await flush()
+  assert.equal(f.state.section.providers.dmx.models[0].contextWindow, 1050000)
+  assert.deepEqual(f.state.section.providers.dmx.models[0].input, ['text', 'image'])
+  assert.equal(f.state.section.providers.dmx.models[1].contextWindow, 64000)
+  assert.deepEqual(f.state.section.providers.dmx.models[1].input, ['text', 'image'])
+  assert.equal(f.updates[0].ops.length, 3)
+  assert.ok(f.logs.some((line) => line.includes('(input): unknown -> text+image')))
+})
+
 test('reacts to catalog volatile updates and stops writing once an entry is disabled', async () => {
   const f = fixture()
   apply(f.ctx, f.config)
@@ -166,4 +192,43 @@ test('bounds repeated CAS conflicts and logs a non-conflict failure', async () =
   f.listeners.get('loader/volatile-update')()
   await flush()
   assert.match(f.logs.at(-1), /write failed/)
+})
+
+test('waits for loader settlement on startup and avoids infinite loops on config-reload rollback', async () => {
+  const f = fixture()
+  let finishLoader
+  const loaderReady = new Promise((resolve) => {
+    finishLoader = resolve
+  })
+  f.ctx.root = { get: (name) => (name === 'loader' ? { await: () => loaderReady } : undefined) }
+  let mutateCalls = 0
+  let shouldFail = true
+  const originalMutate = f.ctx.settings.mutate
+  f.ctx.settings.mutate = async (...args) => {
+    mutateCalls += 1
+    if (shouldFail) {
+      // Simulate dsh-config-editor rollback emitting app-boot/config-reload on failure.
+      f.listeners.get('app-boot/config-reload')()
+      throw new Error('provider missing baseURL')
+    }
+    return originalMutate(...args)
+  }
+
+  apply(f.ctx, f.config)
+  await flush()
+  assert.equal(mutateCalls, 0, 'must not mutate before loader.await() resolves')
+
+  finishLoader()
+  await flush()
+  await flush()
+  assert.equal(mutateCalls, 1, 'rollback config-reload with identical state must not loop')
+  assert.equal(f.logs.filter((line) => line.includes('provider missing baseURL')).length, 1)
+
+  // Fixing the provider section changes the snapshot and allows reconciliation to succeed.
+  shouldFail = false
+  f.state.section.providers['glm-coding'].baseURL = 'https://example.invalid/v1'
+  f.listeners.get('app-boot/config-reload')()
+  await flush()
+  assert.equal(mutateCalls, 2)
+  assert.equal(f.state.section.providers['glm-coding'].models[0].contextWindow, 1000000)
 })

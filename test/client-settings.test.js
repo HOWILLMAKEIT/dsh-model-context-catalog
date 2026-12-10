@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import React from 'react'
-import TestRenderer, { act } from 'react-test-renderer'
+import React, { act } from 'react'
+import TestRenderer from 'react-test-renderer'
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
 
 async function pageFixture({
   accepted = true,
@@ -12,6 +14,8 @@ async function pageFixture({
   language = 'zh',
   note = '',
   sourceUrl = 'https://example.invalid/capacity',
+  input,
+  piInput,
 } = {}) {
   let registration
   const previousWindow = globalThis.window
@@ -36,6 +40,7 @@ async function pageFixture({
     provider: 'dmx',
     model: 'alias',
     contextWindow: 64000,
+    ...(input ? { input } : {}),
     sourceUrl,
     note,
     enabled,
@@ -57,7 +62,14 @@ async function pageFixture({
           defaultContextWindow: 64000,
           models: missing
             ? []
-            : [{ id: 'alias', name: 'Alias (Plan)', ...(defaulted ? {} : { contextWindow: 64000 }) }],
+            : [
+                {
+                  id: 'alias',
+                  name: 'Alias (Plan)',
+                  ...(defaulted ? {} : { contextWindow: 64000 }),
+                  ...(piInput ? { input: piInput } : {}),
+                },
+              ],
         },
       },
     },
@@ -118,6 +130,8 @@ async function pageFixture({
   await act(async () => {
     tree = TestRenderer.create(React.createElement(Page, props))
   })
+  const unmount = tree.unmount.bind(tree)
+  tree.unmount = () => act(() => unmount())
   return { tree, mutations, cleanups, plugin }
 }
 const button = (tree, label) => tree.root.findAllByType('button').find((node) => node.children.includes(label))
@@ -276,6 +290,23 @@ test('catalog path edits leave unrelated entries out of the write', async () => 
     assert.deepEqual(f.plugin.entryMutations({ a: { n: 1 }, b: { n: 2 } }, { a: { n: 1 }, b: { n: 3 } }), [
       { op: 'set', path: ['entries', 'b'], value: { n: 3 } },
     ])
+  } finally {
+    f.tree.unmount()
+  }
+})
+
+test('manual editor saves input modalities and cards flag unsynced managed input modalities', async () => {
+  const f = await pageFixture({ input: ['text', 'image'], piInput: ['text'] })
+  try {
+    const rendered = JSON.stringify(f.tree.toJSON())
+    assert.match(rendered, /输入模态: 文本 \+ 图片/)
+    assert.match(rendered, /模型配置尚未同步/)
+    await act(async () => button(f.tree, '编辑').props.onClick())
+    const select = f.tree.root.findByProps({ 'aria-label': '输入模态' })
+    assert.equal(select.props.value, 'text+image')
+    await act(async () => select.props.onChange({ target: { value: '' } }))
+    await act(async () => f.tree.root.findByType('form').props.onSubmit({ preventDefault() {} }))
+    assert.equal(f.mutations[0].ops[0].value.input, undefined)
   } finally {
     f.tree.unmount()
   }

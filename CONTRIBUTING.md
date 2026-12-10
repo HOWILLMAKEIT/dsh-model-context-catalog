@@ -4,9 +4,9 @@
 
 ## 开发环境
 
-- Node.js `>= 22`
+- Node.js `>= 24.9.0`
 - npm
-- DeepSeek Harness `0.2.0-rc.2`（当前验证基线）
+- DeepSeek Harness `0.2.2-rc.5`（兼容 `0.2.x` / React 18 & 19）
 
 ```bash
 npm install
@@ -58,8 +58,8 @@ flowchart LR
 - 设置页以启用开关控制管理，仅在同步或写入异常时提示；编辑内容不能改变启停状态。
 - 使用精确的 `(provider, model)` 路由，不把不同网关视为同一部署。
 - `contextWindow` 必须是正安全整数，并有服务商文档或实际部署证据。
-- 不得把 262,144 的 adapter fallback 当成真实容量。
-- 同步时必须保留名称、endpoint、协议、凭据引用和其他未知字段。
+- 不得把 `llm-pi-ai` 的 `1,000,000`（旧版 `262,144`）schema fallback 或默认 `['text']` 当成用户显式配置。
+- 同步时必须保留名称、endpoint、协议、凭据引用、推理档位和其他未知字段；仅当条目声明 `input` 时才同步 `models[].input`。
 - 当前不维护 `maxTokens`。
 - 中转站容量必须来自该中转站部署；不跨 provider 套用原厂上限。
 - 同步只能修改已存在的显式 `models[]` 行，不合成内置目录或 `modelOverrides`。

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import React from 'react'
-import TestRenderer, { act } from 'react-test-renderer'
+import React, { act } from 'react'
+import TestRenderer from 'react-test-renderer'
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
 import { createCatalogLoader } from '../src/data/catalog-loader.js'
 import { CATALOG_CACHE_VERSION } from '../src/data/catalog-source.js'
 import { REFERENCE_MODEL_CAPACITIES } from './fixtures/model-capacities.js'
@@ -144,6 +146,8 @@ async function fixture({
   await act(async () => {
     tree = TestRenderer.create(React.createElement(Page, props))
   })
+  const unmount = tree.unmount.bind(tree)
+  tree.unmount = () => act(() => unmount())
   return { tree, state, mutations, probes }
 }
 const button = (tree, label) => tree.root.findAllByType('button').find((node) => node.children.includes(label))
@@ -313,7 +317,12 @@ test('Astra aliases show review and sourced alternatives in both locales, with e
       f.state.pi.value.providers = { dmx: { models: [{ id: 'gpt-6-astra-cdx', contextWindow: 1000000 }] } }
       await act(async () => button(f.tree, language === 'zh' ? '一键匹配' : 'Match models').props.onClick())
       assert.equal(selected(f.tree).length, 0)
-      const menu = f.tree.root.findByType('select')
+      const menu = f.tree.root.findByProps({
+        'aria-label':
+          language === 'zh'
+            ? '选择 dmx / gpt-6-astra-cdx 的参考容量'
+            : 'Choose reference capacity for dmx / gpt-6-astra-cdx',
+      })
       assert.equal(menu.props.value, 'configured:1000000')
       assert.ok(menu.findAllByType('option').some((option) => option.children.join('').includes('OpenAI')))
       assert.match(
@@ -351,7 +360,7 @@ test('adopting configured windows keeps their values and exposes references as a
     ]
     await act(async () => button(f.tree, '一键匹配').props.onClick())
     assert.equal(selected(f.tree).length, 0)
-    const choices = f.tree.root.findByType('select')
+    const choices = f.tree.root.findByProps({ 'aria-label': '选择 custom / GLM-5.3 的参考容量' })
     assert.equal(choices.props.value, 'configured:64000')
     assert.match(JSON.stringify(f.tree.toJSON()), /保留当前窗口|容量来源：当前模型配置/)
     assert.equal(f.tree.root.findByProps({ 'aria-label': '添加 custom / private-model' }).props.disabled, false)
@@ -369,7 +378,7 @@ test('adopting configured windows keeps their values and exposes references as a
   try {
     changed.state.pi.value.providers.custom.models = [{ id: 'GLM-5.3', contextWindow: 64000 }]
     await act(async () => button(changed.tree, '一键匹配').props.onClick())
-    const select = changed.tree.root.findByType('select')
+    const select = changed.tree.root.findByProps({ 'aria-label': '选择 custom / GLM-5.3 的参考容量' })
     await act(async () => select.props.onChange({ target: { value: 'context:1000000' } }))
     await act(async () => button(changed.tree, '全选').props.onClick())
     await act(async () => button(changed.tree, '添加并启用 1 个模型').props.onClick())
@@ -435,7 +444,7 @@ test('capacity rows name the manufacturer and source, and do not merge unrelated
     assert.match(content, /1,048,576/)
     assert.match(content, /模型厂家：MiniMax/)
     assert.match(content, /容量来源：模型默认值/)
-    assert.equal(f.tree.root.findAllByType('select').length, 0)
+    assert.equal(f.tree.root.findAllByProps({ 'aria-label': '选择 custom / minimax-m3 的参考容量' }).length, 0)
     assert.doesNotMatch(content, /512,000|262,144/)
     await act(async () => button(f.tree, '取消').props.onClick())
     f.state.pi.value.providers.custom.displayName = 'MiniMax (minimax.io)'
@@ -519,7 +528,7 @@ test('read-only and English bulk flows expose the same selection controls', asyn
   try {
     await act(async () => button(english.tree, 'Match models').props.onClick())
     assert.ok(button(english.tree, 'Add and enable 1 models'))
-    assert.match(JSON.stringify(english.tree.toJSON()), /Managed window and source/)
+    assert.match(JSON.stringify(english.tree.toJSON()), /Context window/)
   } finally {
     english.tree.unmount()
   }
@@ -603,6 +612,58 @@ test('changing a provider after endpoint preview refuses the old endpoint capaci
     await act(async () => button(f.tree, '添加并启用 2 个模型').props.onClick())
     assert.match(f.tree.root.findByProps({ role: 'alert' }).children.join(''), /重新匹配/)
     assert.equal(f.mutations.length, 0)
+  } finally {
+    f.tree.unmount()
+  }
+})
+
+test('ignores DSH 1M schema default and saves matched contextWindow + image input modalities in one batch', async () => {
+  const f = await fixture({
+    endpoint: {
+      dmx: {
+        ok: true,
+        value: [{ id: 'gpt-4.1', contextWindow: 1_000_000 }],
+      },
+    },
+  })
+  try {
+    f.state.pi = {
+      status: 'ready',
+      revision: 12,
+      base: {},
+      user: {
+        providers: {
+          dmx: {
+            models: [{ id: 'gpt-4.1' }, { id: 'deepseek-chat' }],
+          },
+        },
+      },
+      value: {
+        providers: {
+          dmx: {
+            defaultContextWindow: 1_000_000,
+            defaultInput: ['text'],
+            models: [
+              { id: 'gpt-4.1', input: [] },
+              { id: 'deepseek-chat', input: [] },
+            ],
+          },
+        },
+      },
+    }
+    await act(async () => button(f.tree, '一键匹配').props.onClick())
+    assert.equal(selected(f.tree).length, 2)
+    const gptInput = f.tree.root.findByProps({ 'aria-label': '选择 dmx / gpt-4.1 的输入模态' })
+    const dsInput = f.tree.root.findByProps({ 'aria-label': '选择 dmx / deepseek-chat 的输入模态' })
+    assert.equal(gptInput.props.value, 'input:text+image')
+    assert.equal(dsInput.props.value, 'input:text')
+    await act(async () => dsInput.props.onChange({ target: { value: '' } }))
+    await act(async () => button(f.tree, '添加并启用 2 个模型').props.onClick())
+    const gptEntry = f.state.catalog.value.entries['dmx::gpt-4.1']
+    const dsEntry = f.state.catalog.value.entries['dmx::deepseek-chat']
+    assert.equal(gptEntry.contextWindow, 1_000_000)
+    assert.deepEqual(gptEntry.input, ['text', 'image'])
+    assert.equal(dsEntry.input, undefined)
   } finally {
     f.tree.unmount()
   }

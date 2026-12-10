@@ -1,10 +1,16 @@
 import { loadEndpointContexts } from '../discovery/endpoint-catalog.js'
-import { loadNativeContexts } from '../discovery/native-contexts.js'
+import { loadNativeCatalog } from '../discovery/native-contexts.js'
 import { createCapacityDiscovery } from '../discovery/index.js'
 import { configuredModels } from './models.js'
 import { entryMutations } from './settings.js'
 import { readableSourceNote } from '../domain/source-notes.js'
-import { catalogEntryKey, routeKey, validContextWindow } from '../shared/contracts.js'
+import {
+  catalogEntryKey,
+  inputModalityKey,
+  parseInputModalityKey,
+  routeKey,
+  validContextWindow,
+} from '../shared/contracts.js'
 
 /** Own page state and configuration writes; components only render and dispatch actions. */
 export function createCatalogController(React) {
@@ -22,6 +28,7 @@ export function createCatalogController(React) {
     const [editingKey, setEditingKey] = React.useState(null)
     const [route, setRoute] = React.useState('')
     const [windowValue, setWindowValue] = React.useState('')
+    const [inputValue, setInputValue] = React.useState('')
     const [note, setNote] = React.useState('')
     const [sourceUrl, setSourceUrl] = React.useState('')
     const [error, setError] = React.useState('')
@@ -34,6 +41,7 @@ export function createCatalogController(React) {
       setEditingKey(null)
       setRoute('')
       setWindowValue('')
+      setInputValue('')
       setNote('')
       setSourceUrl('')
       setError('')
@@ -48,6 +56,7 @@ export function createCatalogController(React) {
       setEditingKey('__new__')
       setRoute(candidate?.key ?? firstUnused?.value ?? options[0]?.value ?? '')
       setWindowValue('')
+      setInputValue(inputModalityKey(candidate?.recommendedInput?.input ?? candidate?.currentInput))
       setNote('')
       setSourceUrl('')
       setError('')
@@ -63,7 +72,7 @@ export function createCatalogController(React) {
         if (currentPi.status !== 'ready') throw new Error('NATIVE_CATALOG_UNAVAILABLE')
         const [referenceResult, native, endpoint] = await Promise.all([
           catalogLoader.load().catch(() => null),
-          loadNativeContexts(Object.keys(currentPi.value?.providers ?? {}), discoverBuiltin),
+          loadNativeCatalog(Object.keys(currentPi.value?.providers ?? {}), discoverBuiltin),
           loadEndpointContexts(Object.keys(currentPi.value?.providers ?? {}), discoverEndpoint),
         ])
         const references = referenceResult ?? {
@@ -75,8 +84,14 @@ export function createCatalogController(React) {
         const latestPi = piScope.getSnapshot()
         if (latestPi.revision !== currentPi.revision || latestPi.value !== currentPi.value)
           throw new Error('STALE_CANDIDATES')
+        const scanOptions = { userPi: latestPi.user, basePi: latestPi.base, nativeInputs: native.inputs }
         setBatch({
-          rows: capacityDiscovery.scanModels(latestPi.value, catalogScope.getSnapshot().value?.entries ?? {}, native),
+          rows: capacityDiscovery.scanModels(
+            latestPi.value,
+            catalogScope.getSnapshot().value?.entries ?? {},
+            native.contexts,
+            scanOptions,
+          ),
           native,
           piRevision: latestPi.revision,
           endpointStatuses: endpoint.statuses.map((item) => ({
@@ -104,6 +119,7 @@ export function createCatalogController(React) {
       setEditingKey(key)
       setRoute(routeKey(item.provider, item.model))
       setWindowValue(String(item.contextWindow))
+      setInputValue(inputModalityKey(item.input))
       setNote(readableSourceNote(item))
       setSourceUrl(item.sourceUrl ?? '')
       setError('')
@@ -138,6 +154,7 @@ export function createCatalogController(React) {
         setError(t('invalid'))
         return
       }
+      const input = parseInputModalityKey(inputValue)
       const key = catalogEntryKey(selected.provider, selected.model)
       const next = { ...entries }
       if (editingKey && editingKey !== '__new__' && editingKey !== key) delete next[editingKey]
@@ -145,6 +162,7 @@ export function createCatalogController(React) {
         provider: selected.provider,
         model: selected.model,
         contextWindow,
+        ...(input ? { input } : {}),
         sourceUrl: sourceUrl.trim(),
         note: note.trim(),
         enabled: existing?.enabled !== false,
@@ -175,7 +193,8 @@ export function createCatalogController(React) {
           currentCatalog.value?.entries ?? {},
           batch.rows,
           selections,
-          batch.native,
+          batch.native.contexts,
+          { userPi: currentPi.user, basePi: currentPi.base, nativeInputs: batch.native.inputs },
         )
         if (plan.added.length === 0) return
         const previous = currentCatalog.value?.entries ?? {}
@@ -206,6 +225,7 @@ export function createCatalogController(React) {
       editingKey,
       route,
       windowValue,
+      inputValue,
       note,
       sourceUrl,
       error,
@@ -215,6 +235,7 @@ export function createCatalogController(React) {
       message,
       setRoute,
       setWindowValue,
+      setInputValue,
       setNote,
       setSourceUrl,
       closeEditor,

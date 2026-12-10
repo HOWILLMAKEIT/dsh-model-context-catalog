@@ -1,4 +1,4 @@
-# 持续集成：Node.js 22/24 兼容性检查。
+# 持续集成：Node.js 24 兼容性检查。
 # 发布门槛之外的常规门禁；发布流水线见 release.yml。
 name: CI
 
@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [22, 24]
+        node-version: [24]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -45,7 +45,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - uses: bowenliang123/dsh-plugin-checker@v1

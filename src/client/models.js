@@ -1,19 +1,29 @@
-import { routeKey } from '../shared/contracts.js'
+import { inputModalityKey, normalizeInputModalities, routeKey } from '../shared/contracts.js'
 
 /**
- * The capacity llm-pi-ai currently serves for one route. `explicit` marks a
- * row-configured value; a provider-level fallback is reported separately so
- * the adapter's 262,144-style default is never shown as the real limit.
+ * The capacity and input modalities llm-pi-ai currently serves for one route.
+ * `explicit` marks a row-configured contextWindow; a provider-level fallback is
+ * reported separately so the adapter's 1,000,000-style default is never shown
+ * as the real limit.
  */
 export function actualContext(pi, provider, model) {
   const profile = pi?.providers?.[provider]
   const row = Array.isArray(profile?.models) ? profile.models.find((item) => item?.id === model) : undefined
   if (!row) return undefined
+  const input = normalizeInputModalities(row.input)
   if (typeof row.contextWindow === 'number' && Number.isFinite(row.contextWindow))
-    return { value: row.contextWindow, explicit: true }
+    return { value: row.contextWindow, explicit: true, input }
   if (typeof profile.defaultContextWindow === 'number' && Number.isFinite(profile.defaultContextWindow))
-    return { value: profile.defaultContextWindow, explicit: false }
-  return { value: undefined, explicit: false }
+    return { value: profile.defaultContextWindow, explicit: false, input }
+  return { value: undefined, explicit: false, input }
+}
+
+export function formatInputModalities(input, t) {
+  const key = inputModalityKey(input)
+  if (key === 'text+image') return t('input_text_image')
+  if (key === 'text') return t('input_text')
+  if (key === 'image') return t('input_image')
+  return ''
 }
 export function formatTokens(value) {
   return new Intl.NumberFormat().format(value)

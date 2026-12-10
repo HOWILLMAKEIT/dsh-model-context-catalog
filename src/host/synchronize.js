@@ -1,18 +1,31 @@
 import { activeCatalogFromSettings, planPiAiContextUpdate } from '../domain/catalog.js'
 import { MODEL_SETTINGS_NAMESPACE as SETTINGS_NAMESPACE, CATALOG_SETTINGS_NAMESPACE } from '../shared/contracts.js'
 
-const correctionText = (item) => `${item.provider}/${item.model}: ${String(item.from ?? 'unknown')} -> ${item.to}`
+const formatCorrectionValue = (value) => (Array.isArray(value) ? value.join('+') : String(value ?? 'unknown'))
+const correctionText = (item) =>
+  item.field === 'input'
+    ? `${item.provider}/${item.model} (input): ${formatCorrectionValue(item.from)} -> ${formatCorrectionValue(item.to)}`
+    : `${item.provider}/${item.model}: ${formatCorrectionValue(item.from)} -> ${formatCorrectionValue(item.to)}`
 
 /**
- * Maintain capacities for explicitly listed custom model routes. Read the
- * Settings descriptor and mutate only contextWindow paths with revision CAS.
+ * Maintain capacities and declared input modalities for explicitly listed
+ * custom model routes. Read the Settings descriptor and mutate only
+ * contextWindow and declared input paths with revision CAS.
  */
 export function synchronizeContexts(ctx, config) {
   let disposed = false
   let queue = Promise.resolve()
+  let failedSnapshot
   ctx.effect(() => ctx.settings.configure({ auto: false }))
 
   const reconcile = async () => {
+    // Wait for Loader startup/reload to settle before mutating profile patches.
+    // DSH registers the root Include entry (required by configEditor/reconcileProfilePatches)
+    // only after initial loader creation resolves, matching dsh-settings's own startup barrier.
+    const loader = ctx.root?.get?.('loader') ?? ctx.get?.('loader')
+    if (typeof loader?.await === 'function') await loader.await()
+    if (disposed) return
+
     for (let attempt = 0; attempt < 3 && !disposed; attempt += 1) {
       const descriptor = ctx.settings
         .describe({ redactSecrets: true })
@@ -25,7 +38,15 @@ export function synchronizeContexts(ctx, config) {
 
       const catalog = activeCatalogFromSettings(config.entries.get())
       const plan = planPiAiContextUpdate(section, catalog)
-      if (plan.ops.length === 0) return
+      if (plan.ops.length === 0) {
+        failedSnapshot = undefined
+        return
+      }
+      // If a non-conflict write error triggers configEditor rollback and
+      // app-boot/config-reload with the exact same section and ops, stop
+      // retrying until the model settings or catalog actually change.
+      const snapshot = JSON.stringify({ section, ops: plan.ops })
+      if (snapshot === failedSnapshot) return
 
       try {
         // A descriptor may redact fields inside a model row. Never write that
@@ -33,8 +54,10 @@ export function synchronizeContexts(ctx, config) {
         await ctx.settings.mutate(SETTINGS_NAMESPACE, plan.ops, descriptor.revision)
       } catch (error) {
         if (error?.code === 'SETTINGS_CONFLICT') continue
+        failedSnapshot = snapshot
         throw error
       }
+      failedSnapshot = undefined
       for (const correction of plan.corrections) {
         ctx.logger.info(`model-context-catalog: corrected ${correctionText(correction)} (${correction.sourceUrl})`)
       }

@@ -23,7 +23,7 @@ export async function buildOutput(root, file) {
     packages: 'external',
     platform: client ? 'browser' : 'node',
     format: client ? 'iife' : 'esm',
-    target: client ? 'es2022' : 'node22',
+    target: client ? 'es2022' : 'node24',
     charset: 'utf8',
     loader: { '.css': 'text' },
     // Compact generated data; retain names for diagnostics.

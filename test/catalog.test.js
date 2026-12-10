@@ -105,3 +105,34 @@ test('ignores malformed, unknown, and catalog-only provider rows', () => {
   })
   assert.equal(plan.patch, null)
 })
+
+test('plans input modality mutations alongside contextWindow without touching unmanaged routes', () => {
+  const section = {
+    providers: {
+      dmx: {
+        models: [
+          { id: 'gpt-5.4', contextWindow: 1_050_000, input: [] },
+          { id: 'deepseek-reasoner', input: ['text', 'image'] },
+          { id: 'legacy', contextWindow: 64_000, input: ['text', 'image'] },
+        ],
+      },
+    },
+  }
+  const managed = [
+    { provider: 'dmx', model: 'gpt-5.4', contextWindow: 1_050_000, input: ['text', 'image'] },
+    { provider: 'dmx', model: 'deepseek-reasoner', contextWindow: 128_000, input: ['text'] },
+    { provider: 'dmx', model: 'legacy', contextWindow: 128_000 },
+  ]
+  const plan = planPiAiContextUpdate(section, managed)
+  assert.deepEqual(plan.ops, [
+    { op: 'set', path: ['providers', 'dmx', 'models', '0', 'input'], value: ['text', 'image'] },
+    { op: 'set', path: ['providers', 'dmx', 'models', '1', 'contextWindow'], value: 128_000 },
+    { op: 'set', path: ['providers', 'dmx', 'models', '1', 'input'], value: ['text'] },
+    { op: 'set', path: ['providers', 'dmx', 'models', '2', 'contextWindow'], value: 128_000 },
+  ])
+  assert.deepEqual(plan.patch.providers.dmx.models[2].input, ['text', 'image'])
+  assert.throws(
+    () => planPiAiContextUpdate(section, [{ provider: 'dmx', model: 'gpt-5.4', contextWindow: 1000, input: ['pdf'] }]),
+    /invalid input modalities/,
+  )
+})

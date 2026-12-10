@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createCapacityDiscovery, loadNativeContexts } from '../src/discovery/index.js'
+import { createCapacityDiscovery, loadNativeCatalog, loadNativeContexts } from '../src/discovery/index.js'
 import { normalizeCapacitySources } from '../src/data/normalize.js'
 import { REFERENCE_MODEL_CAPACITIES, CAPACITY_CATALOG_INFO } from './fixtures/model-capacities.js'
 
@@ -64,7 +64,7 @@ test('date and deployment-version suffixes match, but semantic versions and vari
 
 test('extracts Astra identity from reordered and decorated routes without rewriting them or selecting by default', () => {
   const d = createCapacityDiscovery(REFERENCE_MODEL_CAPACITIES)
-  for (const id of ['gpt-6-astra-cdx', 'astra-gpt', 'astra', 'dmx/astra-gpt', 'DMX-GPT6-ASTRA-CDX']) {
+  for (const id of ['gpt-6-astra-cdx', 'astra-6-gpt', 'dmx/astra-6-gpt', 'DMX-GPT6-ASTRA-CDX']) {
     const row = d.scanModels({ providers: { dmx: { models: [{ id, contextWindow: 1000000 }] } } })[0]
     assert.equal(row.method, 'fuzzy', id)
     assert.equal(row.referenceScope, 'model')
@@ -79,7 +79,9 @@ test('extracts Astra identity from reordered and decorated routes without rewrit
     assert.equal(noWindow.selectedByDefault, false)
     assert.equal(noWindow.recommended.contextWindow, 1050000)
   }
-  assert.equal(d.matchModel('opaque-route', 'Astra GPT (Coding Plan)', 'dmx').method, 'fuzzy')
+  assert.equal(d.matchModel('opaque-route', 'Astra 6 GPT (Coding Plan)', 'dmx').method, 'fuzzy')
+  // When multiple generations (e.g. gpt-6-astra and gpt-6.2-astra) exist, unversioned aliases must stay ambiguous.
+  assert.equal(d.matchModel('astra-gpt', undefined, 'dmx').choices.length, 0)
   // A dated catalog alias ending in "latest" must not reduce to the family alone.
   assert.equal(d.matchModel('gpt', undefined, 'dmx').choices.length, 0)
 })
@@ -191,12 +193,13 @@ test('Ark plan aliases use the subscription provider without conflating ordinary
   assert.equal(d.matchModel('minimax-m3', undefined, 'volcengine').recommended.contextWindow, 128000)
   assert.equal(d.matchModel('minimax-m3', undefined, 'ark-production-proxy').referenceScope, 'model')
   const bundled = createCapacityDiscovery(REFERENCE_MODEL_CAPACITIES).matchModel(
-    'minimax-m3',
+    'glm-5.4',
     undefined,
     'ark-agent-plan-cn',
   )
   assert.equal(bundled.referenceScope, 'provider')
   assert.equal(bundled.recommended.contextWindow, 1048576)
+  assert.deepEqual(bundled.recommendedInput.input, ['text', 'image'])
   assert.equal(bundled.recommended.evidence[0].sourceUrl, 'https://models.dev/providers/volcengine-coding-plan')
 })
 
@@ -418,12 +421,124 @@ test('offline reference fixture covers mainstream coding families with positive 
     'deepseek-chat',
     'kimi-k2',
   ]) {
-    assert.ok(d.matchModel(id).choices.length, id)
+    const matched = d.matchModel(id)
+    assert.ok(matched.choices.length, id)
+    assert.ok(Array.isArray(matched.recommendedInput?.input) && matched.recommendedInput.input.length > 0, id)
   }
+  let withInput = 0
   for (const item of REFERENCE_MODEL_CAPACITIES) {
     assert.ok(Number.isSafeInteger(item.contextWindow) && item.contextWindow > 0)
     assert.equal(item.source, 'models.dev')
     assert.equal(item.kind, 'context')
     assert.ok(['model', 'provider'].includes(item.scope))
+    if (item.input !== undefined) {
+      assert.ok(Array.isArray(item.input) && item.input.length > 0)
+      assert.ok(item.input.every((m) => m === 'text' || m === 'image'))
+      withInput += 1
+    }
   }
+  assert.ok(withInput > REFERENCE_MODEL_CAPACITIES.length * 0.99)
+})
+
+test('ignores DSH schema-default 1M contextWindow and text defaultInput when absent from user config', () => {
+  const bundled = createCapacityDiscovery(REFERENCE_MODEL_CAPACITIES)
+  const piValue = {
+    providers: {
+      dmx: {
+        defaultContextWindow: 1_000_000,
+        defaultInput: ['text'],
+        models: [
+          { id: 'gpt-4.1', input: [] },
+          { id: 'deepseek-chat', input: [] },
+        ],
+      },
+      explicit: {
+        defaultContextWindow: 128_000,
+        defaultInput: ['text', 'image'],
+        models: [{ id: 'gpt-4.1', input: [] }],
+      },
+    },
+  }
+  const userPi = {
+    providers: {
+      dmx: {
+        models: [{ id: 'gpt-4.1' }, { id: 'deepseek-chat' }],
+      },
+      explicit: {
+        defaultContextWindow: 128_000,
+        defaultInput: ['text', 'image'],
+        models: [{ id: 'gpt-4.1' }],
+      },
+    },
+  }
+  const rows = bundled.scanModels(piValue, {}, {}, { userPi, basePi: {} })
+  const dmxGpt = rows.find((row) => row.provider === 'dmx' && row.model === 'gpt-4.1')
+  const dmxDeepSeek = rows.find((row) => row.provider === 'dmx' && row.model === 'deepseek-chat')
+  const explicitGpt = rows.find((row) => row.provider === 'explicit' && row.model === 'gpt-4.1')
+
+  assert.equal(dmxGpt.currentWindow, undefined)
+  assert.equal(dmxGpt.windowSource, undefined)
+  assert.equal(dmxGpt.selectedByDefault, true)
+  assert.equal(dmxGpt.recommended.contextWindow, 1_047_576)
+  assert.equal(dmxGpt.currentInput, undefined)
+  assert.deepEqual(dmxGpt.recommendedInput.input, ['text', 'image'])
+
+  assert.equal(dmxDeepSeek.currentWindow, undefined)
+  assert.deepEqual(dmxDeepSeek.recommendedInput.input, ['text'])
+
+  assert.equal(explicitGpt.currentWindow, 128_000)
+  assert.equal(explicitGpt.windowSource, 'provider')
+  assert.equal(explicitGpt.selectedByDefault, false)
+  assert.deepEqual(explicitGpt.currentInput, ['text', 'image'])
+  assert.equal(explicitGpt.inputSource, 'provider')
+})
+
+test('plans input modalities alongside context windows, supports manual overrides, and detects stale input changes', async () => {
+  const bundled = createCapacityDiscovery(REFERENCE_MODEL_CAPACITIES)
+  const nativeCatalog = await loadNativeCatalog(['builtin'], async () => ({
+    ok: true,
+    value: [{ id: 'gpt-4.1', contextWindow: 1_047_576, inputModalities: ['text', 'image'] }],
+  }))
+  assert.deepEqual(nativeCatalog.inputs.builtin['gpt-4.1'], ['text', 'image'])
+
+  const pi = {
+    providers: {
+      dmx: {
+        models: [
+          { id: 'gpt-4.1' },
+          { id: 'claude-sonnet-4-5', input: ['text'] },
+          { id: 'private-model', contextWindow: 64_000 },
+        ],
+      },
+    },
+  }
+  const rows = bundled.scanModels(pi)
+  const [gpt, claude, custom] = rows
+  assert.deepEqual(gpt.recommendedInput.input, ['text', 'image'])
+  assert.deepEqual(claude.currentInput, ['text'])
+  assert.equal(claude.recommendedInput.key, 'configured:text')
+  assert.equal(custom.recommendedInput, undefined)
+
+  const plan = bundled.planSelectedEntries(pi, {}, rows, {
+    [gpt.key]: { context: gpt.recommended.key, input: gpt.recommendedInput.key },
+    [claude.key]: { context: claude.recommended.key, input: 'input:text+image' },
+    [custom.key]: { context: custom.recommended.key, input: 'manual:text+image' },
+  })
+  assert.deepEqual(plan.entries['dmx::gpt-4.1'].input, ['text', 'image'])
+  assert.deepEqual(plan.entries['dmx::claude-sonnet-4-5'].input, ['text', 'image'])
+  assert.deepEqual(plan.entries['dmx::private-model'].input, ['text', 'image'])
+
+  const unmanaged = bundled.planSelectedEntries(pi, {}, rows, {
+    [gpt.key]: { context: gpt.recommended.key, input: '' },
+  })
+  assert.equal(unmanaged.entries['dmx::gpt-4.1'].input, undefined)
+
+  pi.providers.dmx.models[0].input = ['text']
+  assert.throws(
+    () =>
+      bundled.planSelectedEntries(pi, {}, rows, {
+        [gpt.key]: { context: gpt.recommended.key, input: gpt.recommendedInput.key },
+      }),
+    /STALE_CANDIDATES/,
+  )
 })

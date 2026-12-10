@@ -1,4 +1,5 @@
-import { formatTokens } from '../models.js'
+import { formatInputModalities, formatTokens } from '../models.js'
+import { inputModalityKey } from '../../shared/contracts.js'
 
 function evidenceLabel(evidence, t) {
   if (evidence.scope === 'configured') return t('keepCurrent')
@@ -13,11 +14,57 @@ function sourceLabel(evidence) {
   return evidence.scope === 'model' ? 'fromModelDefault' : 'fromProvider'
 }
 
+function inputOptionList(row, t) {
+  const options = [{ key: '', label: t('inputUnmanagedShort'), scope: 'unmanaged' }]
+  const seenModalities = new Set()
+  for (const item of row.inputChoices ?? []) {
+    const modKey = inputModalityKey(item.input)
+    if (modKey) seenModalities.add(modKey)
+    const primary = item.evidence[0]
+    const modality = formatInputModalities(item.input, t)
+    const label = primary?.scope === 'configured' ? `${modality} · ${t('keepCurrentInput')}` : modality
+    options.push({
+      key: item.key,
+      label,
+      evidence: primary,
+      scope: primary?.scope,
+    })
+  }
+  for (const [modKey, input] of [
+    ['text', ['text']],
+    ['text+image', ['text', 'image']],
+  ]) {
+    if (seenModalities.has(modKey)) continue
+    options.push({
+      key: `manual:${modKey}`,
+      label: `${formatInputModalities(input, t)} · ${t('inputManual')}`,
+      scope: 'manual',
+    })
+  }
+  return options
+}
+
+function inputStatusText(selectedOption, row, t) {
+  if (!selectedOption || selectedOption.scope === 'unmanaged') {
+    return row.inputConflict ? t('inputConflict') : t('inputKeepUnmanaged')
+  }
+  if (selectedOption.scope === 'manual') return t('inputSourceManual')
+  const evidence = selectedOption.evidence
+  if (!evidence) return ''
+  if (evidence.scope === 'configured') return t(`inputFromCurrent_${evidence.inputSource}`)
+  return evidence.scope === 'model'
+    ? t('inputFromModelDefault')
+    : t('inputFromProvider', { name: evidence.providerName || evidence.provider })
+}
+
 export function createBatchPanel(React) {
   const h = React.createElement
   function BatchPanel({ rows, references, endpointStatuses = [], writable, saving, onSave, onCancel, onManual, t }) {
     const [choices, setChoices] = React.useState(() =>
       Object.fromEntries(rows.map((row) => [row.key, row.recommended?.key ?? ''])),
+    )
+    const [inputChoices, setInputChoices] = React.useState(() =>
+      Object.fromEntries(rows.map((row) => [row.key, row.recommendedInput?.key ?? ''])),
     )
     const [checked, setChecked] = React.useState(() =>
       Object.fromEntries(rows.map((row) => [row.key, row.selectedByDefault])),
@@ -95,6 +142,7 @@ export function createBatchPanel(React) {
                   h('th', { scope: 'col' }, t('chooseModel')),
                   h('th', { scope: 'col' }, t('currentWindow')),
                   h('th', { scope: 'col' }, t('referenceWindow')),
+                  h('th', { scope: 'col' }, t('inputModalities')),
                 ),
               ),
               h(
@@ -103,6 +151,9 @@ export function createBatchPanel(React) {
                 rows.map((row) => {
                   const choice = row.choices.find((item) => item.key === choices[row.key])
                   const evidence = choice?.evidence[0]
+                  const inputOptions = inputOptionList(row, t)
+                  const selectedInputKey = inputChoices[row.key] ?? ''
+                  const selectedInput = inputOptions.find((item) => item.key === selectedInputKey) ?? inputOptions[0]
                   return h(
                     'tr',
                     { key: row.key },
@@ -132,8 +183,32 @@ export function createBatchPanel(React) {
                     h(
                       'td',
                       null,
-                      row.currentWindow ? formatTokens(row.currentWindow) : t('notDeclared'),
-                      h('div', { className: 'mcc-batch-method' }, t(`${row.reason}Window`)),
+                      h(
+                        'div',
+                        { className: 'mcc-current-group' },
+                        h('div', { className: 'mcc-current-label' }, t('currentContextLabel')),
+                        h(
+                          'div',
+                          { className: 'mcc-current-value' },
+                          row.currentWindow ? formatTokens(row.currentWindow) : t('notDeclared'),
+                        ),
+                        row.reason !== 'missing'
+                          ? h('div', { className: 'mcc-batch-method' }, t(`${row.reason}Window`))
+                          : null,
+                      ),
+                      h(
+                        'div',
+                        { className: 'mcc-current-group' },
+                        h('div', { className: 'mcc-current-label' }, t('currentInputLabel')),
+                        h(
+                          'div',
+                          { className: 'mcc-current-value' },
+                          row.currentInput ? formatInputModalities(row.currentInput, t) : t('notDeclared'),
+                        ),
+                        row.inputReason && row.inputReason !== 'missing'
+                          ? h('div', { className: 'mcc-batch-method' }, t(`${row.inputReason}Window`))
+                          : null,
+                      ),
                     ),
                     h(
                       'td',
@@ -211,6 +286,22 @@ export function createBatchPanel(React) {
                             t('manualCapacity'),
                           ),
                     ),
+                    h(
+                      'td',
+                      null,
+                      h(
+                        'select',
+                        {
+                          className: 'mcc-input',
+                          value: selectedInputKey,
+                          disabled: disabled || !choice,
+                          'aria-label': t('chooseInput', { route: `${row.provider} / ${row.model}` }),
+                          onChange: (event) => setInputChoices({ ...inputChoices, [row.key]: event.target.value }),
+                        },
+                        inputOptions.map((item) => h('option', { key: item.key, value: item.key }, item.label)),
+                      ),
+                      h('div', { className: 'mcc-batch-method' }, inputStatusText(selectedInput, row, t)),
+                    ),
                   )
                 }),
               ),
@@ -226,7 +317,12 @@ export function createBatchPanel(React) {
             type: 'button',
             className: 'mcc-btn primary',
             disabled: disabled || selected.length === 0,
-            onClick: () => onSave(Object.fromEntries(selected.map((row) => [row.key, choices[row.key]]))),
+            onClick: () =>
+              onSave(
+                Object.fromEntries(
+                  selected.map((row) => [row.key, { context: choices[row.key], input: inputChoices[row.key] || '' }]),
+                ),
+              ),
           },
           t('addSelected', { count: selected.length }),
         ),

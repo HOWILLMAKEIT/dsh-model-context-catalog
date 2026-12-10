@@ -20,6 +20,7 @@ const CatalogEntrySchema = z.object({
   provider: z.string().required(),
   model: z.string().required(),
   contextWindow: z.number().step(1).min(1).required(),
+  input: z.array(z.union(['text', 'image'])).default(undefined),
   sourceUrl: z.string(),
   note: z.string(),
   enabled: z.boolean().default(true),

@@ -1,10 +1,10 @@
 import { normalizeCapacitySources } from './normalize.js'
-import { validContextWindow } from '../shared/contracts.js'
+import { INPUT_MODALITIES, validContextWindow } from '../shared/contracts.js'
 
 export const CATALOG_URL = 'https://models.dev/catalog.json'
 export const CATALOG_CACHE_TTL = 24 * 60 * 60 * 1000
-export const CATALOG_CACHE_VERSION = 1
-const MAX_CATALOG_BYTES = 16 * 1024 * 1024
+export const CATALOG_CACHE_VERSION = 2
+const MAX_CATALOG_BYTES = 32 * 1024 * 1024
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const text = (value) => typeof value === 'string' && value.length > 0
 
@@ -41,6 +41,10 @@ export function validCatalogSnapshot(snapshot, now) {
         record.kind === 'context' &&
         record.field === 'limit.context' &&
         validContextWindow(record.contextWindow) &&
+        (record.input === undefined ||
+          (Array.isArray(record.input) &&
+            record.input.length > 0 &&
+            record.input.every((modality) => INPUT_MODALITIES.includes(modality)))) &&
         typeof record.sourceUrl === 'string' &&
         record.sourceUrl.startsWith('https://models.dev/') &&
         (record.canonicalId === undefined || text(record.canonicalId)) &&

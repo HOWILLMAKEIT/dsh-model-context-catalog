@@ -1,5 +1,5 @@
 .mcc-page {
-  max-width: 900px;
+  max-width: 960px;
   padding: 8px 4px 48px;
   color: var(--dsw-alias-label-primary);
 }
@@ -455,23 +455,42 @@ select.mcc-input {
 }
 .mcc-batch-table th {
   text-align: left;
-  padding: 10px 12px;
+  padding: 10px 8px;
   color: var(--dsw-alias-label-tertiary);
   font-weight: 500;
   background: var(--dsw-alias-bg-layer-2);
+  white-space: nowrap;
 }
 .mcc-batch-table td {
-  padding: 12px;
+  padding: 11px 8px;
   border-top: 1px solid var(--dsw-alias-border-l1);
   vertical-align: top;
 }
 .mcc-batch-table th:first-child,
 .mcc-batch-table td:first-child {
-  width: 48px;
+  width: 40px;
+  padding-left: 12px;
+  padding-right: 4px;
   white-space: nowrap;
 }
-.mcc-batch-table th:last-child {
-  width: 42%;
+.mcc-batch-table th:nth-child(2) {
+  width: 23%;
+}
+.mcc-batch-table th:nth-child(3) {
+  width: 18%;
+}
+.mcc-batch-table th:nth-child(4) {
+  width: 29%;
+}
+.mcc-batch-table th:last-child,
+.mcc-batch-table td:last-child {
+  width: 24%;
+  padding-right: 12px;
+}
+.mcc-batch-table select.mcc-input {
+  height: 34px;
+  padding: 0 8px;
+  font-size: 12px;
 }
 .mcc-check {
   width: 16px;
@@ -509,6 +528,23 @@ select.mcc-input {
   font-size: 11px;
   color: var(--dsw-alias-label-tertiary);
   margin-top: 4px;
+}
+.mcc-current-group + .mcc-current-group {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--dsw-alias-border-l1);
+}
+.mcc-current-label {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.mcc-current-value {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+  margin-top: 1px;
 }
 .mcc-btn:focus-visible,
 .mcc-switch:focus-visible,

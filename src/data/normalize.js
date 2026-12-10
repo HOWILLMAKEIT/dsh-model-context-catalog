@@ -1,7 +1,7 @@
 import { compact } from '../discovery/names.js'
-import { validContextWindow as positive } from '../shared/contracts.js'
+import { normalizeInputModalities, validContextWindow as positive } from '../shared/contracts.js'
 
-/** Extract full context-window references only. */
+/** Extract full context-window and supported input-modality references. */
 export function normalizeCapacitySources(modelsDev, modelMetadata = {}) {
   const records = []
   const manufacturerNames = {
@@ -31,6 +31,9 @@ export function normalizeCapacitySources(modelsDev, modelMetadata = {}) {
         if (!aliases.has(canonicalId)) aliases.set(canonicalId, new Set())
         aliases.get(canonicalId).add(id)
       }
+      const input = normalizeInputModalities(
+        model.modalities?.input ?? (canonicalId ? modelMetadata[canonicalId]?.modalities?.input : undefined),
+      )
       records.push({
         provider,
         providerName: profile.name || provider,
@@ -40,6 +43,7 @@ export function normalizeCapacitySources(modelsDev, modelMetadata = {}) {
         id,
         name: model.name || id,
         contextWindow: model.limit.context,
+        ...(input ? { input } : {}),
         kind: 'context',
         source: 'models.dev',
         field: 'limit.context',
@@ -50,6 +54,7 @@ export function normalizeCapacitySources(modelsDev, modelMetadata = {}) {
   for (const [id, model] of Object.entries(modelMetadata)) {
     if (!model || !positive(model.limit?.context) || !model.modalities?.output?.includes('text')) continue
     const factory = manufacturerFor(id)
+    const input = normalizeInputModalities(model.modalities?.input)
     records.push({
       ...factory,
       provider: factory.manufacturer,
@@ -60,6 +65,7 @@ export function normalizeCapacitySources(modelsDev, modelMetadata = {}) {
       name: model.name || id,
       aliases: [...(aliases.get(id) ?? [])].sort(),
       contextWindow: model.limit.context,
+      ...(input ? { input } : {}),
       kind: 'context',
       source: 'models.dev',
       field: 'limit.context',

@@ -38,7 +38,7 @@ jobs:
 
       - uses: actions/setup-node@v5
         with:
-          node-version: 22          # 对齐 dshhub compatibility.node (>=22)
+          node-version: 24          # 对齐 dshhub compatibility.node (>=24.9.0)
           cache: npm
           registry-url: 'https://registry.npmjs.org'
 

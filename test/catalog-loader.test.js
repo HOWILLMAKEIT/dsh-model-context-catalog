@@ -6,8 +6,8 @@ import { createCatalogLoader } from '../src/data/catalog-loader.js'
 import { CATALOG_URL, CATALOG_CACHE_TTL, catalogSnapshot } from '../src/data/catalog-source.js'
 
 const START = Date.UTC(2026, 9, 12)
-const payload = (context = 1000000) => {
-  const model = { name: 'MiniMax M3', limit: { context }, modalities: { output: ['text'] } }
+const payload = (context = 1000000, input = ['text', 'image']) => {
+  const model = { name: 'MiniMax M3', limit: { context }, modalities: { input, output: ['text'] } }
   return {
     providers: {
       minimax: { name: 'MiniMax', models: { 'minimax-m3': { ...model, canonical_model_id: 'minimax/minimax-m3' } } },
@@ -55,6 +55,7 @@ test('first click downloads references without configuration or credentials, the
   assert.equal(first.info.modelRecords, 1)
   assert.equal(first.info.updatedAt, new Date(START).toISOString())
   assert.equal(first.records[0].contextWindow, 1000000)
+  assert.deepEqual(first.records[0].input, ['text', 'image'])
   const [url, options] = f.requests[0]
   assert.equal(url, CATALOG_URL)
   assert.equal(options.method, 'GET')
@@ -146,8 +147,11 @@ test('corrupt, incompatible and future-dated caches cannot suppress refresh or p
   const snapshot = catalogSnapshot(payload(), START)
   for (const initial of [
     { ...snapshot, version: 0 },
+    { ...snapshot, version: 1 },
     { ...snapshot, fetchedAt: START + 1 },
     { ...snapshot, records: [{ ...snapshot.records[0], contextWindow: NaN }] },
+    { ...snapshot, records: [{ ...snapshot.records[0], input: ['video'] }] },
+    { ...snapshot, records: [{ ...snapshot.records[0], input: [] }] },
     { ...snapshot, records: null },
   ]) {
     const offline = fixture({

@@ -3,6 +3,17 @@
 `dsh-model-context-catalog` 的重要变更均记录在此。每个正式版本必须保留一个
 `## X.Y.Z` 小节；发布流水线会提取该小节作为 Release Notes，并拒绝发布缺少对应小节的版本。
 
+## 0.6.0
+
+- 升级 DeepSeek Harness 兼容性：显式声明 `engines.dsh`（`>=0.2.0-rc.2 <0.3.0-0`）与 `dsh.manifestVersion: 1`，升级 Node 要求至 `>=24.9.0`，放宽 `react` peer 范围至 `^18.3.1 || ^19.3.1`（兼容 DSH 0.2.2 的 React 18 与 0.2.3+ 的 React 19），同步更新 `@deepseek-ai/cordis`、`@deepseek-ai/schemastery` 及 CI / 发布流水线配置。
+- 修复新版 DSH 将 `llm-pi-ai` 默认兜底窗口提高到 `1,000,000` 后，未配置服务商默认窗口被误判为“已有服务商默认配置”并覆盖 `models.dev` / CLIProxyAPI 推荐值的问题；改为区分 `user`/`base` 显式配置与 schema 兜底值。
+- 加固 Host 同步器生命周期：启动同步先等待 Cordis Loader 完成加载（与 DSH 0.2.2 `configEditor` / `reconcileProfilePatches` 生命周期对齐），并在非冲突写入失败触发回滚重载时按快照去重，避免重复触发回滚循环。
+- 新增 **输入模态（`input`: `['text']` / `['text', 'image']`）** 自动匹配与同步管理：
+  - 从 `models.dev` 资料同步提取每个模型支持的输入模态（过滤为 DSH 支持的 `text` / `image`），升级浏览器缓存版本至 v2 以自动刷新旧缓存，并将上限提升至 32 MB。
+  - “一键匹配”预览表新增「输入模态」列，并将「当前配置」拆分为上下文与输入模态两个独立区块，自动推荐 `纯文本` 或 `文本 + 图片`，同时保留已有显式/内置模态、支持手动覆盖或设为“不管理”；CLIProxyAPI 路由可同时采用接口容量与 `models.dev` 输入模态。
+  - 手动添加/编辑表单新增「输入模态」选择项，管理卡片展示已托管的输入模态并在未同步时提示；既有未配置 `input` 的旧条目保持原行为，不改动模型原有 `input` 字段。
+  - Host 同步器按需通过 revision CAS 路径编辑原子同步 `contextWindow` 与 `input`，继续保留凭据、输出上限、推理档位与其他未知字段。
+
 ## 0.5.0
 
 - 新增 CLIProxyAPI 上下文容量获取：点击“一键匹配”，通过服务端复用已配置服务商的地址、凭据和请求头，请求 `/models?client_version=1`。

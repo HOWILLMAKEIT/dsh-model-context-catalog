@@ -1,8 +1,9 @@
-import { actualContext, formatTokens } from '../models.js'
+import { actualContext, formatInputModalities, formatTokens } from '../models.js'
 import { createCatalogController } from '../controller.js'
 import { createModelCombobox } from './model-combobox.js'
 import { createBatchPanel } from './batch-panel.js'
 import { readableSourceNote } from '../../domain/source-notes.js'
+import { normalizeInputModalities, sameInputModalities } from '../../shared/contracts.js'
 
 export function createCatalogPage(React) {
   const h = React.createElement
@@ -42,6 +43,7 @@ export function createCatalogPage(React) {
       editingKey,
       route,
       windowValue,
+      inputValue,
       note,
       sourceUrl,
       error,
@@ -51,6 +53,7 @@ export function createCatalogPage(React) {
       message,
       setRoute,
       setWindowValue,
+      setInputValue,
       setNote,
       setSourceUrl,
       closeEditor,
@@ -95,6 +98,24 @@ export function createCatalogPage(React) {
             t,
           }),
           field(t('window'), windowValue, setWindowValue, { type: 'number', min: 1, placeholder: '128000' }),
+          h(
+            'label',
+            { className: 'mcc-field full' },
+            h('span', { className: 'mcc-label' }, t('inputModalities')),
+            h(
+              'select',
+              {
+                className: 'mcc-input',
+                value: inputValue,
+                'aria-label': t('inputModalities'),
+                disabled: saving || !snapshot.writable,
+                onChange: (event) => setInputValue(event.target.value),
+              },
+              h('option', { value: '' }, t('inputUnmanaged')),
+              h('option', { value: 'text' }, t('input_text')),
+              h('option', { value: 'text+image' }, t('input_text_image')),
+            ),
+          ),
           field(t('sourceUrl'), sourceUrl, setSourceUrl, { full: true, placeholder: 'https://…' }),
           field(t('note'), note, setNote, { full: true, multiline: true, placeholder: t('notePlaceholder') }),
           editorOptions.length === 0 ? h('div', { className: 'mcc-error' }, t('noConfiguredModels')) : null,
@@ -187,7 +208,10 @@ export function createCatalogPage(React) {
             const enabled = item.enabled !== false
             const matched = actual !== undefined
             const explicit = matched && actual.explicit && actual.value !== undefined
-            const correct = explicit && actual.value === item.contextWindow
+            const managedInput = normalizeInputModalities(item.input)
+            const windowCorrect = explicit && actual.value === item.contextWindow
+            const inputCorrect = !managedInput || (matched && sameInputModalities(actual.input, managedInput))
+            const correct = windowCorrect && inputCorrect
             const open = editingKey === key
             const syncNotice =
               enabled && piSnapshot.status === 'ready' && !correct ? t(matched ? 'syncPending' : 'routeMissing') : null
@@ -205,6 +229,9 @@ export function createCatalogPage(React) {
                     'div',
                     { className: 'mcc-meta' },
                     h('span', null, `${t('window')}: ${formatTokens(item.contextWindow)}`),
+                    managedInput
+                      ? h('span', null, `· ${t('inputModalities')}: ${formatInputModalities(managedInput, t)}`)
+                      : null,
                   ),
                   item.note ? h('div', { className: 'mcc-meta' }, readableSourceNote(item)) : null,
                   syncNotice ? h('div', { className: 'mcc-sync-notice', role: 'status' }, syncNotice) : null,

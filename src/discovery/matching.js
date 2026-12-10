@@ -1,4 +1,4 @@
-import { validContextWindow as validWindow } from '../shared/contracts.js'
+import { inputModalityKey, normalizeInputModalities, validContextWindow as validWindow } from '../shared/contracts.js'
 import { compact, baseName, variants } from './names.js'
 import { providerEntries } from './providers.js'
 import { createIdentityMatcher, hasModelInformation } from './identity.js'
@@ -69,15 +69,33 @@ export function createModelMatcher(records) {
       }
     }
     const groups = new Map()
+    const inputGroups = new Map()
     for (const { record } of matches) {
       const key = `${record.kind}:${record.contextWindow}`
       if (!groups.has(key))
         groups.set(key, { key, contextWindow: record.contextWindow, kind: record.kind, evidence: [] })
       groups.get(key).evidence.push(record)
+      const input = normalizeInputModalities(record.input)
+      if (input) {
+        const inputKey = `input:${inputModalityKey(input)}`
+        if (!inputGroups.has(inputKey)) inputGroups.set(inputKey, { key: inputKey, input, evidence: [] })
+        inputGroups.get(inputKey).evidence.push(record)
+      }
     }
     const choices = [...groups.values()].sort((a, b) => a.contextWindow - b.contextWindow)
     const recommended = choices.length === 1 ? choices[0] : undefined
-    return { method, choices, recommended, conflict: choices.length > 1, referenceScope }
+    const inputChoices = [...inputGroups.values()].sort((a, b) => a.key.localeCompare(b.key))
+    const recommendedInput = inputChoices.length === 1 ? inputChoices[0] : undefined
+    return {
+      method,
+      choices,
+      recommended,
+      conflict: choices.length > 1,
+      inputChoices,
+      recommendedInput,
+      inputConflict: inputChoices.length > 1,
+      referenceScope,
+    }
   }
 
   return matchModel
